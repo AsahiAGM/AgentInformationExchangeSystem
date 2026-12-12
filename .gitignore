@@ -1,0 +1,6 @@
+# temp
+.temp/
+**/bin/
+**/obj/
+.vscode/
+.idea/
