@@ -1,0 +1,460 @@
+development_log:
+  date: "2026-12-12"
+  project: "AgentInformationExchangeSystem"
+  branch: "main"
+  title: "PromptGeneratorの設計・実装および初回動作検証"
+
+  summary:
+    objective: >
+      AIエージェントに渡す作業依頼プロンプトを、
+      あらかじめ定義した要求項目とオプションに基づいて生成する
+      CLIツール PromptGenerator を作成する。
+    outcome:
+      - "PromptGeneratorの初期実装を完了した。"
+      - "macOS上で.NET 10を使用した起動を確認した。"
+      - "依頼本文の直接入力とテキストファイル入力を確認した。"
+      - "生成されたプロンプトを実際の開発ログ作成に利用する段階へ進んだ。"
+    status: "初期実装完了・基本機能の動作確認済み"
+
+  sections:
+
+    - id: "DEV-001"
+      title: "開発方針の転換"
+      category: "design"
+      details:
+        background: >
+          当初はエージェントの役割、契約、ワークフローなどを
+          文書によって詳細に定義する方向で検討していた。
+          しかし、実際のエージェント運用を行う前に設計を拡大しすぎると、
+          実際の処理に必要な情報構造や機能を把握できない可能性がある。
+        decision:
+          - "大規模な設計を先行させず、小規模なツールを実装して検証する。"
+          - "実行時に必要な指示をプロンプトへ明示的に含める。"
+          - "AIの長期的な自発参照や記憶に重要な指示の遵守を依存させない。"
+          - "実際の利用を通じて必要なデータ構造と処理フローを発見する。"
+        rationale: >
+          AIに渡す情報の構造化、指示の明確化、機械的な生成処理の可能性を
+          実験的に確認することを優先する。
+
+    - id: "DEV-002"
+      title: "PromptGeneratorの目的と責務"
+      category: "tool_specification"
+      details:
+        purpose: >
+          ユーザーの依頼内容と選択された要求プリセットを組み合わせ、
+          AIエージェントへ渡すための作業依頼プロンプトを生成する。
+        responsibilities:
+          - "依頼本文の取得"
+          - "依頼本文の区切りと識別"
+          - "共通作業要求の付加"
+          - "文書生成またはプログラム生成の要求事項の付加"
+          - "成果物の出力形式の指定"
+          - "生成したプロンプトのテキストファイルへの出力"
+        non_responsibilities:
+          - "成果物そのものの生成"
+          - "指定された成果物形式への自動変換"
+          - "成果物の構文検証"
+          - "AIエージェントへの自動送信"
+          - "参照ファイルの自動添付"
+        usage_model: >
+          CLIでプロンプトを生成し、出力されたテキストファイルの内容を
+          ユーザーがチャット画面へコピーして利用する。
+
+    - id: "DEV-003"
+      title: "開発環境と技術選択"
+      category: "technical_specification"
+      details:
+        language: "C#"
+        framework: ".NET 10"
+        application_type: "Console Application"
+        target_os:
+          - "macOS"
+          - "Windows"
+        shells:
+          - "zsh / iTerm"
+          - "PowerShell"
+        dependencies:
+          - "Microsoft .NET 10 SDK"
+        design_decisions:
+          - "OS固有のインストール処理やPATH設定は初期実装の対象外とする。"
+          - "dotnet runによる実行を基本とする。"
+          - "外部ライブラリに依存せず、CLI引数の解析を実装する。"
+
+    - id: "DEV-004"
+      title: "CLIインターフェース仕様"
+      category: "tool_specification"
+      details:
+        execution:
+          command: >
+            dotnet run --project ./src/PromptGenerator --
+            [request] [options]
+          description: >
+            dotnet runの引数とPromptGenerator自身の引数を区別するため、
+            --以降にアプリケーション引数を指定する。
+        request_input:
+          methods:
+            - name: "direct_argument"
+              syntax: '"依頼本文"'
+              description: >
+                短い依頼内容を位置引数として直接指定する。
+            - name: "request_file"
+              syntax: "--request-file path"
+              description: >
+                長い依頼内容をUTF-8テキストファイルから読み込む。
+          constraints:
+            - "直接入力またはファイル入力のいずれか一方を必須とする。"
+            - "両方を同時に指定することはできない。"
+            - "ファイルの相対パスは実行時のカレントディレクトリを基準とする。"
+            - "依頼本文が空または空白のみの場合はエラーとする。"
+        options:
+          - name: "--doc"
+            values:
+              - "short"
+              - "standard"
+            purpose: "文書生成に関する要求プリセットを選択する。"
+          - name: "--code"
+            values:
+              - "short"
+              - "standard"
+            purpose: "プログラム生成に関する要求プリセットを選択する。"
+          - name: "--type"
+            purpose: "生成する成果物の形式を指定する。"
+            examples:
+              - "markdown"
+              - "yaml"
+              - "json"
+            description: >
+              指定形式をプロンプト内に記述する。
+              PromptGenerator自身が成果物を変換する機能ではない。
+          - name: "--help"
+            purpose: "使用方法を表示する。"
+        validation_rules:
+          - "docとcodeは同時指定不可。"
+          - "docおよびcodeの値はshortまたはstandardに限定する。"
+          - "未対応のオプションや不正な値はエラーとして扱う。"
+          - "オプションは --name=value と --name value の形式を許容する。"
+
+    - id: "DEV-005"
+      title: "プロンプト生成仕様"
+      category: "tool_specification"
+      details:
+        output_structure:
+          - section: "依頼内容"
+            contents:
+              - "依頼本文の扱いに関する説明"
+              - "依頼本文を囲む区切り文字"
+              - "実際の依頼本文"
+          - section: "作業上の共通要求"
+            contents:
+              - "依頼内容の分析"
+              - "不明点の確認"
+              - "不要な機能追加の抑制"
+              - "事実・推論・仮定の区別"
+              - "指定された出力形式への準拠"
+          - section: "文書生成要求またはプログラム生成要求"
+            contents:
+              - "選択されたプリセットに対応する指示"
+          - section: "成果物の出力形式"
+            contents:
+              - "指定された成果物形式"
+              - "プロンプト自体の形式とは異なることの明示"
+          - section: "最終確認"
+            contents:
+              - "要求事項との照合"
+              - "未対応項目の明示"
+              - "未実行・未検証作業を完了扱いしないこと"
+        request_boundary:
+          method: "ランダムな識別子を含む区切り文字"
+          behavior: >
+            依頼本文を開始・終了の区切り文字で囲む。
+            本文内に同じ区切り文字が存在する場合は、
+            衝突しない区切り文字を再生成する。
+        instruction_handling:
+          principle: >
+            依頼本文は独立した作業依頼として解釈する。
+            本文内の作業指示は有効な要求として扱う一方、
+            上位指示や安全上の制約を無効化する目的の記述は採用しない。
+        preset_management:
+          location: "PromptBuilder.cs"
+          method: >
+            プリセットの追加・変更はPromptBuilder.csを編集することで行う。
+        constraints:
+          - "プリセットの選択によりプロンプト内の指示文を変更する。"
+          - "成果物の形式指定はAIへの指示であり、変換処理ではない。"
+
+    - id: "DEV-006"
+      title: "ファイル入出力仕様"
+      category: "tool_specification"
+      details:
+        input:
+          format: "UTF-8 text"
+          path_resolution: "実行時カレントディレクトリ基準"
+          supported:
+            - "複数行の依頼本文"
+            - "改行を含むテキスト"
+        output:
+          directory: ".temp"
+          location: "実行時カレントディレクトリ直下"
+          extension: ".txt"
+          encoding: "UTF-8 without BOM"
+          filename: "日時とGUIDを組み合わせた一意なファイル名"
+          behavior:
+            - ".tempディレクトリが存在しない場合は作成する。"
+            - "生成したプロンプトをテキストファイルとして保存する。"
+        error_handling:
+          handled_categories:
+            - "ArgumentException"
+            - "IOException"
+            - "UnauthorizedAccessException"
+            - "NotSupportedException"
+          description: >
+            引数やファイル操作に関する例外を捕捉し、
+            エラー内容を表示する。
+
+    - id: "DEV-007"
+      title: "ソースコード構成"
+      category: "implementation"
+      details:
+        files:
+          - path: "src/PromptGenerator/PromptGenerator.csproj"
+            responsibility: >
+              .NET 10を対象とするConsole Applicationのプロジェクト設定。
+              NullableおよびImplicitUsingsを有効にする。
+          - path: "src/PromptGenerator/Program.cs"
+            responsibility:
+              - "アプリケーションのエントリーポイント"
+              - "依頼ファイルの読み込み"
+              - "入力内容の検証"
+              - "プロンプト生成処理の呼び出し"
+              - ".tempへのファイル出力"
+              - "例外処理"
+          - path: "src/PromptGenerator/CommandLineOptions.cs"
+            responsibility:
+              - "CLI引数の解析"
+              - "オプション値の検証"
+              - "入力方式の判定"
+              - "不正な組み合わせの検出"
+          - path: "src/PromptGenerator/PromptBuilder.cs"
+            responsibility:
+              - "共通要求の組み立て"
+              - "文書生成プリセットの組み立て"
+              - "プログラム生成プリセットの組み立て"
+              - "成果物形式の指示の組み立て"
+              - "依頼本文の区切り処理"
+          - path: "README.md"
+            responsibility: "ツールの目的、環境要件、実行方法、オプション、制約の説明"
+          - path: ".gitignore"
+            responsibility: >
+              リポジトリ直下の一時ファイルやビルド生成物を
+              Gitの追跡対象から除外する。
+        initial_gitignore_issue:
+          observation: >
+            初期状態では.gitignoreがプロジェクト配下に置かれており、
+            リポジトリ直下の.tempが除外されなかった。
+          corrective_action:
+            - "リポジトリルートに.gitignoreを配置する。"
+            - ".temp/、bin/、obj/などを除外対象にする。"
+            - "既に追跡されている.tempのファイルをGitの追跡対象から解除する。"
+          latest_status: >
+            ユーザーから修正をPushしたとの報告あり。
+            最新のGitHub上の状態はこのログ作成時点では再確認していない。
+
+    - id: "DEV-008"
+      title: ".NET 10実行環境の構築"
+      category: "environment"
+      details:
+        platform: "macOS / Apple Silicon"
+        initial_problem:
+          observation: >
+            実行時にMicrosoft.NETCore.App 10.0が必要と表示されたが、
+            当初確認できたランタイムは11.0.1だった。
+          architecture: "arm64"
+        resolution:
+          method: "Homebrewによる.NET 10 SDKの導入"
+          command: "brew install --cask dotnet-sdk@10"
+          result: >
+            ユーザーからPromptGeneratorが動作したとの報告があった。
+        verification:
+          - "dotnet runによる起動を確認した。"
+          - "SDKおよびランタイム一覧の詳細出力は未取得。"
+
+    - id: "DEV-009"
+      title: "基本機能の動作検証"
+      category: "verification"
+      details:
+        direct_input:
+          command: >
+            dotnet run --project ./src/PromptGenerator --
+            "README.mdを作成してください" --doc=standard --type=markdown
+          result: "成功"
+          observations:
+            - "直接入力した依頼本文が出力に含まれた。"
+            - "文書生成プリセットの指示が付加された。"
+            - "成果物形式markdownが指定された。"
+            - "生成プロンプトがファイルに出力された。"
+        file_input:
+          input_example: |
+            README.mdを作成してください。
+            プロジェクトの目的と基本的な使用方法を説明してください。
+          result: "成功"
+          observations:
+            - "ファイルから依頼本文を読み込めた。"
+            - "複数行の本文が維持された。"
+            - "他のプロンプト構成要素も正常に出力された。"
+        verified_features:
+          - "依頼本文の直接入力"
+          - "--request-fileによるファイル入力"
+          - "複数行の依頼本文の保持"
+          - "--doc=standard"
+          - "--type=markdown"
+          - ".tempへのテキスト出力"
+          - "macOS上での.NET 10実行"
+        unverified_features:
+          - "--codeプリセットの実際の出力"
+          - "--docと--codeの同時指定拒否"
+          - "存在しない入力ファイルの異常系"
+          - "不正なオプション値の異常系"
+          - "Windows上での動作"
+          - "不正なUTF-8入力の処理"
+          - "その他の境界条件"
+
+    - id: "DEV-010"
+      title: "今回の実利用と次の検証"
+      category: "usage"
+      details:
+        usage:
+          objective: >
+            PromptGenerator自身の開発過程を振り返るための
+            DevelopmentLog生成プロンプトを作成する。
+          input:
+            method: "CLIによるプロンプト生成"
+            output_format: "yaml"
+            document_preset: "standard"
+          result: >
+            生成されたプロンプトを使用して、
+            今回の開発ログを作成する段階に到達した。
+        significance: >
+          PromptGeneratorの実装だけでなく、
+          実際の開発作業に利用する最初の試行となる。
+          生成されたプロンプトが要求事項を適切に伝達できるかを
+          今回のログ作成を通じて確認する。
+        pending:
+          - "生成されたログの内容をユーザーが確認する。"
+          - "ログの構成・情報量・参照性を評価する。"
+          - "必要に応じてHuman Prompt Templateを修正する。"
+
+  design_decisions:
+    - id: "DEC-001"
+      title: "CLIによるプロンプト生成方式"
+      decision: >
+        AIとの対話機能をツールに直接組み込まず、
+        プロンプトをテキストファイルとして生成する方式を採用する。
+      reason: >
+        生成されたプロンプトをユーザーが確認でき、
+        ChatGPTなど任意のエージェントに手動で渡せるため。
+
+    - id: "DEC-002"
+      title: "依頼本文の入力方式"
+      decision: >
+        短い依頼には位置引数を使用し、
+        長い依頼にはテキストファイルを使用する。
+      reason: >
+        入力の簡便性と、長文を扱う際の編集・管理のしやすさを両立するため。
+
+    - id: "DEC-003"
+      title: "プリセットの管理方式"
+      decision: "初期段階ではPromptBuilder.cs内で管理する。"
+      reason: >
+        外部設定ファイルや複雑なプリセット管理機構を導入せず、
+        小規模な実験として実装を単純化するため。
+
+    - id: "DEC-004"
+      title: "成果物形式とプロンプト形式の分離"
+      decision: >
+        --typeはAIが生成する成果物の形式を指定する。
+        PromptGenerator自身の出力形式は常に.txtとする。
+      reason: >
+        プロンプトを伝達するための形式と、
+        AIに生成させる成果物の形式を混同しないため。
+
+    - id: "DEC-005"
+      title: "開発ログの保存形式"
+      decision:
+        canonical_format: "YAML"
+        readable_format: "Markdown"
+      reason: >
+        YAMLを構造化された正本として扱い、
+        必要に応じてCLIツールでMarkdownを生成する構想を採用する。
+      status: "方針として合意。Markdown生成機能は未実装。"
+
+  pending_work:
+    - id: "TODO-001"
+      title: "PromptGeneratorの異常系テスト"
+      priority: "medium"
+      details:
+        - "不正な引数"
+        - "必須入力の欠落"
+        - "入力方式の重複指定"
+        - "文書・コードプリセットの重複指定"
+        - "存在しない入力ファイル"
+    - id: "TODO-002"
+      title: "プログラム生成プリセットの検証"
+      priority: "medium"
+      details:
+        - "--code=short"
+        - "--code=standard"
+    - id: "TODO-003"
+      title: "Windowsでの動作確認"
+      priority: "medium"
+    - id: "TODO-004"
+      title: "参照ファイル指定機能の検討"
+      priority: "low"
+      details: >
+        GitHubを参照する場合と、将来的にローカルLLMを利用する場合では
+        ファイルの受け渡し方法が異なるため、現時点では実装を保留する。
+    - id: "TODO-005"
+      title: "DevelopmentLogのMarkdown生成機能"
+      priority: "low"
+      details: >
+        YAMLを正本とし、CLIによって閲覧用Markdownを生成する構想。
+        まずはログのデータ構造と運用方法を検証する。
+
+  next_action:
+    title: "DevelopmentLog生成プロンプトの実利用評価"
+    objective: >
+      PromptGeneratorによって生成されたプロンプトが、
+      開発経緯・ツール仕様・設計判断・検証結果を
+      適切な構造で記録できるか確認する。
+    completion_criteria:
+      - "ログに事実と判断が混在していない。"
+      - "ツール仕様を後から参照できる。"
+      - "確認済み事項と未確認事項が区別されている。"
+      - "同じ情報の重複が抑制されている。"
+      - "YAMLとして構造化されている。"
+
+  verification_boundary:
+    confirmed:
+      - "macOS上でPromptGeneratorを起動できた。"
+      - "直接入力とファイル入力の双方を利用できた。"
+      - "複数行の依頼本文を維持できた。"
+      - "生成プロンプトをテキストファイルに出力できた。"
+    reported_but_not_independently_rechecked:
+      - "修正後の.gitignoreがPushされたこと。"
+      - "修正後のRequest本文の解釈に関する文言がPushされたこと。"
+    not_confirmed:
+      - "Windowsでの動作"
+      - "異常系を含む全CLIオプションの動作"
+      - "全プリセットの出力内容"
+      - "GitHub上の最新ソースコードとローカル環境の完全な一致"
+
+  overall_assessment:
+    status: "初期実装完了"
+    assessment: >
+      PromptGeneratorは、依頼本文を取得し、選択された要求事項を付加して
+      テキストファイルに出力するという基本目的を達成した。
+      直接入力とファイル入力の双方について実際の動作を確認できた。
+      一方、全オプション、異常系、Windows環境での検証は残っているため、
+      完全な検証が終了したとは扱わない。
+    next_phase: >
+      追加機能の実装を急がず、まずは今回生成したDevelopmentLogを確認し、
+      PromptGeneratorとHuman Prompt Templateの実用性を評価する。
