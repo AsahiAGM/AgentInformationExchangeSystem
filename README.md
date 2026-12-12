@@ -1,0 +1,2 @@
+# AgentInformationExchangeSystem
+エージェント間の情報伝達を構造化・自動化する仕組みの検証
